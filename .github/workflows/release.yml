@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# Copyright (c) 2023 - 2026 HTTP Handle
+#
+# Release: publish http-handle to crates.io when a version tag is pushed.
+#
+# Pushing the annotated tag `v0.0.12` publishes 0.0.12 and nothing else;
+# the job refuses a lightweight tag or one that disagrees with
+# Cargo.toml. A version already on crates.io is skipped, so a re-run is
+# harmless.
+#
+# Authentication is crates.io Trusted Publishing (OIDC): the runner
+# proves it is this repository's `release.yml` and receives a token that
+# lives for the job. No long-lived token is stored anywhere. The trusted
+# publisher on crates.io names this repository, this workflow file and
+# no environment, so the job must not declare one.
+
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  CRATE: http-handle
+
+jobs:
+  publish:
+    name: Publish to crates.io
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+
+      # A tag that disagrees with Cargo.toml would publish the wrong
+      # version, and crates.io cannot take a version back. The checkout
+      # records a tag as a plain ref, so the tag object is fetched to
+      # tell an annotated tag from a lightweight one.
+      - name: The tag must be annotated and match Cargo.toml
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin \
+            "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          if [ "$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}")" != tag ]; then
+            echo "::error::${GITHUB_REF_NAME} is not an annotated tag"
+            exit 1
+          fi
+          if [ "$(git rev-parse "refs/tags/${GITHUB_REF_NAME}^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::${GITHUB_REF_NAME} does not point at the checked-out commit"
+            exit 1
+          fi
+          have="$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r --arg c "$CRATE" '.packages[] | select(.name == $c) | .version')"
+          if [ "v${have}" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match ${CRATE} ${have} in Cargo.toml"
+            exit 1
+          fi
+
+      # 200 means published, 404 means not yet; anything else (crates.io
+      # down, a rejected request) fails rather than guessing.
+      - name: Is this version already on crates.io?
+        id: published
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          code="$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 \
+            -H "User-Agent: ${CRATE} release workflow (https://github.com/${GITHUB_REPOSITORY})" \
+            "https://crates.io/api/v1/crates/${CRATE}/${version}")"
+          case "$code" in
+            200)
+              echo "::notice::${CRATE} ${version} is already on crates.io; nothing to publish"
+              echo "skip=true" >> "$GITHUB_OUTPUT" ;;
+            404)
+              echo "skip=false" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::crates.io answered HTTP ${code} for ${CRATE} ${version}"
+              exit 1 ;;
+          esac
+
+      - name: Authenticate with crates.io (Trusted Publishing)
+        if: steps.published.outputs.skip == 'false'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish
+        if: steps.published.outputs.skip == 'false'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked -p "$CRATE"
