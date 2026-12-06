@@ -285,6 +285,69 @@ fn missing_and_invalid_files_are_reported() {
 }
 
 #[test]
+fn check_expiry_reports_expiring_and_expired_certificates() {
+    let pki = Pki::new();
+    pki.write_server_cert("localhost", Some((2030, 1, 10)));
+    let config = pki.config().with_expiry_warning_days(36_500);
+    let acceptor = TlsAcceptor::new(config.clone()).expect("acceptor");
+    assert_eq!(acceptor.config(), &config);
+    let soon = acceptor.check_expiry();
+    assert!(soon.expiring_soon && !soon.expired);
+
+    pki.write_server_cert("localhost", Some((2020, 1, 1)));
+    let expired = TlsAcceptor::new(pki.config()).expect("acceptor");
+    let status = expired.check_expiry();
+    assert!(status.expired && !status.expiring_soon);
+}
+
+#[test]
+fn malformed_request_over_tls_is_answered_and_closed() {
+    let pki = Pki::new();
+    let running = start(pki.config());
+    let mut client = connect(
+        &running.address,
+        pki.client(TlsVersion::Tls13).build(),
+    );
+    client.write_all(b"NOT A REQUEST\r\n\r\n").expect("write");
+    client.flush().expect("flush");
+    let mut out = Vec::new();
+    let _ = client.read_to_end(&mut out);
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.starts_with("HTTP/1.1 4"), "{text}");
+    assert!(!text.contains("secure hello"));
+}
+
+#[test]
+fn corrupt_pem_files_are_reported() {
+    let pki = Pki::new();
+    fs::write(
+        pki.path("garbled.pem"),
+        "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
+    )
+    .expect("write");
+    let garbled =
+        TlsConfig::new(pki.path("garbled.pem"), pki.path("server.key"));
+    assert!(matches!(
+        TlsAcceptor::new(garbled),
+        Err(TlsError::Read { .. })
+    ));
+
+    // Valid PEM whose contents are not a certificate: the CA store
+    // refuses it.
+    fs::write(
+        pki.path("not-a-cert.pem"),
+        "-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n",
+    )
+    .expect("write");
+    let bad_ca =
+        pki.config().with_client_ca(pki.path("not-a-cert.pem"));
+    assert!(matches!(
+        TlsAcceptor::new(bad_ca),
+        Err(TlsError::Config(_))
+    ));
+}
+
+#[test]
 fn config_builders_and_serde_defaults() {
     let config = TlsConfig::new("a.crt", "a.key")
         .with_client_ca("ca.pem")
@@ -308,6 +371,17 @@ fn config_builders_and_serde_defaults() {
 fn enterprise_policy_converts_to_a_config() {
     use crate::enterprise::TlsPolicy;
     assert_eq!(TlsConfig::from_policy(&TlsPolicy::default()), Ok(None));
+    let plain = TlsPolicy {
+        enabled: true,
+        cert_chain_path: Some("a.crt".into()),
+        private_key_path: Some("a.key".into()),
+        mtls_enabled: false,
+        client_ca_bundle_path: None,
+    };
+    assert_eq!(
+        TlsConfig::from_policy(&plain),
+        Ok(Some(TlsConfig::new("a.crt", "a.key")))
+    );
     let mut policy = TlsPolicy {
         enabled: true,
         cert_chain_path: Some("a.crt".into()),
