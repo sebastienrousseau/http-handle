@@ -24,6 +24,15 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - The shared `sebastienrousseau/pipelines` reusable workflows move to
   `3f9978a` in the GitHub Actions group (Dependabot #132).
 
+### Changed
+
+- **The API docs move to docs.http-handle.com**, on Cloudflare Workers
+  instead of GitHub Pages, through the shared `docs.yml` with `host:
+  cloudflare`. `/` and `/http_handle` answer with a 301 to
+  `/http_handle/index.html`, every page gets security headers, a missing
+  page gets a 404 status, and doc.http-handle.com answers with a 301 to
+  the same path on docs.http-handle.com.
+
 ## [0.0.12] - 2026-11-07
 
 ### Added
