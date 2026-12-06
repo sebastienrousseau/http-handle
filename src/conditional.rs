@@ -132,7 +132,7 @@ pub(crate) fn from_unix_secs(secs: u64) -> SystemTime {
 
 // Howard Hinnant's civil-date algorithms, restricted to dates from
 // 1970 on so every quantity stays unsigned.
-fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+pub(crate) fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year / 400;
     let yoe = year - era * 400;

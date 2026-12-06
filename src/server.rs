@@ -1425,29 +1425,32 @@ fn build_response_for_stream(
             // the client's stated preference. Errors below override
             // to Close because the parsing path was destabilised.
             let policy = ConnectionPolicy::from_request(&request);
-            if request.path() == "/metrics" && request.method() == "GET"
-            {
-                return (generate_metrics_response(), policy);
-            }
-            if let Some(ip) = peer_ip
-                && is_rate_limited(server, ip)
-            {
-                let _ =
-                    METRIC_RATE_LIMITED.fetch_add(1, Ordering::Relaxed);
-                return (generate_too_many_requests_response(), policy);
-            }
-            (
-                build_response_for_request_with_metrics(
-                    server, &request, peer_ip,
-                ),
-                policy,
-            )
+            (respond(server, &request, peer_ip), policy)
         }
         Err(error) => (
             response_from_error(&error, &server.document_root),
             ConnectionPolicy::Close,
         ),
     }
+}
+
+/// The response to a parsed HTTP/1 request: the metrics endpoint,
+/// then the per-minute rate limit, then every request policy.
+pub(crate) fn respond(
+    server: &Server,
+    request: &Request,
+    peer_ip: Option<IpAddr>,
+) -> Response {
+    if request.path() == "/metrics" && request.method() == "GET" {
+        return generate_metrics_response();
+    }
+    if let Some(ip) = peer_ip
+        && is_rate_limited(server, ip)
+    {
+        let _ = METRIC_RATE_LIMITED.fetch_add(1, Ordering::Relaxed);
+        return generate_too_many_requests_response();
+    }
+    build_response_for_request_with_metrics(server, request, peer_ip)
 }
 
 /// Builds a response for an already parsed request and records response metrics.
@@ -2072,7 +2075,7 @@ fn generate_method_not_allowed_response() -> Response {
     response
 }
 
-fn response_from_error(
+pub(crate) fn response_from_error(
     error: &ServerError,
     document_root: &Path,
 ) -> Response {

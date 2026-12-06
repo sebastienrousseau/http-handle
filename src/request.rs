@@ -134,16 +134,39 @@ impl Request {
             )))
             .map_err(map_timeout_error)?;
 
-        let mut buf_reader = BufReader::new(stream);
-        let mut request_line = String::new();
+        Self::from_reader(&mut BufReader::new(stream))
+    }
 
-        let _ = buf_reader
+    /// Parses one request (request line and headers) from any
+    /// buffered reader, such as a TLS stream.
+    ///
+    /// The same limits and validation as [`Request::from_stream`]
+    /// apply. Bytes after the header section stay in `reader`, so a
+    /// caller that keeps the reader across requests loses nothing a
+    /// client pipelined.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use http_handle::request::Request;
+    ///
+    /// let mut raw = &b"GET /index.html HTTP/1.1\r\nHost: a\r\n\r\n"[..];
+    /// let request = Request::from_reader(&mut raw).expect("valid");
+    /// assert_eq!(request.path(), "/index.html");
+    /// assert_eq!(request.header("host"), Some("a"));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `ServerError::InvalidRequest` for the cases listed on
+    /// [`Request::from_stream`], and when reading fails.
+    pub fn from_reader<R: BufRead>(
+        reader: &mut R,
+    ) -> Result<Self, ServerError> {
+        let mut request_line = String::new();
+        let _ = reader
             .read_line(&mut request_line)
             .map_err(map_read_error)?;
-
-        // Trim the trailing \r\n before checking the length
-        let trimmed_request_line = request_line.trim_end();
-
         // Check if the request line exceeds the maximum allowed length
         if request_line.len() > MAX_REQUEST_LINE_LENGTH {
             return Err(ServerError::invalid_request(format!(
@@ -152,39 +175,53 @@ impl Request {
                 MAX_REQUEST_LINE_LENGTH
             )));
         }
+        let (method, path, version) =
+            Self::parse_request_line(request_line.trim_end())?;
+        let headers = Self::read_headers(reader)?;
+        Ok(Request {
+            method,
+            path,
+            version,
+            headers,
+        })
+    }
 
-        let mut parts = trimmed_request_line.split_whitespace();
-        let Some(method_part) = parts.next() else {
-            return Err(ServerError::invalid_request(
-                "Invalid request line: missing method",
-            ));
+    /// Splits and validates `METHOD PATH VERSION`.
+    fn parse_request_line(
+        line: &str,
+    ) -> Result<(String, String, String), ServerError> {
+        let mut parts = line.split_whitespace();
+        let mut next = |what: &str| {
+            parts.next().map(str::to_string).ok_or_else(|| {
+                ServerError::invalid_request(format!(
+                    "Invalid request line: missing {what}"
+                ))
+            })
         };
-        let Some(path_part) = parts.next() else {
-            return Err(ServerError::invalid_request(
-                "Invalid request line: missing path",
-            ));
-        };
-        let Some(version_part) = parts.next() else {
-            return Err(ServerError::invalid_request(
-                "Invalid request line: missing HTTP version",
-            ));
-        };
+        let method = next("method")?;
+        let path = next("path")?;
+        let version = next("HTTP version")?;
         if parts.next().is_some() {
             return Err(ServerError::invalid_request(format!(
                 "Invalid request line: expected {} parts",
                 REQUEST_PARTS
             )));
         }
+        Self::validate_request_line(&method, &path, &version)?;
+        Ok((method, path, version))
+    }
 
-        let method = method_part.to_string();
-        if !Self::is_valid_method(&method) {
+    /// Checks the method, the path form and the protocol version.
+    fn validate_request_line(
+        method: &str,
+        path: &str,
+        version: &str,
+    ) -> Result<(), ServerError> {
+        if !Self::is_valid_method(method) {
             return Err(ServerError::invalid_request(format!(
-                "Invalid HTTP method: {}",
-                method
+                "Invalid HTTP method: {method}"
             )));
         }
-
-        let path = path_part.to_string();
         let is_options_asterisk =
             method.eq_ignore_ascii_case("OPTIONS") && path == "*";
         if !path.starts_with('/') && !is_options_asterisk {
@@ -192,23 +229,12 @@ impl Request {
                 "Invalid path: must start with '/' (or be '*' for OPTIONS)",
             ));
         }
-
-        let version = version_part.to_string();
-        if !Self::is_valid_version(&version) {
+        if !Self::is_valid_version(version) {
             return Err(ServerError::invalid_request(format!(
-                "Invalid HTTP version: {}",
-                version
+                "Invalid HTTP version: {version}"
             )));
         }
-
-        let headers = Self::read_headers(&mut buf_reader)?;
-
-        Ok(Request {
-            method,
-            path,
-            version,
-            headers,
-        })
+        Ok(())
     }
 
     /// Returns the HTTP method of the request.

@@ -15,6 +15,8 @@ mod abuse;
 mod compression;
 mod conditional;
 mod routing;
+#[cfg(feature = "tls")]
+mod tls;
 mod waf;
 
 /// A request with the given method, path and headers.

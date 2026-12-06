@@ -24,6 +24,13 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.93
+# `subtle` (constant-time comparisons) is a required dependency of
+# rustls, pulled in only by the optional `tls` feature. BSD-3-Clause
+# is permissive; the exception names the one crate rather than
+# widening the allow list for every dependency.
+exceptions = [
+    { allow = ["BSD-3-Clause"], crate = "subtle" },
+]
 
 [advisories]
 # Treat all unmaintained / yanked crates as warnings (don't fail PR
