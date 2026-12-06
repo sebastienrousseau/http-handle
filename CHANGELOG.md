@@ -6,6 +6,13 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Added
+
+- `.github/workflows/release.yml`: pushing an annotated `v<version>` tag
+  that matches `Cargo.toml` publishes the crate to crates.io through
+  Trusted Publishing (OIDC), so no long-lived registry token is stored
+  or used. A version already on crates.io is skipped.
+
 ### Dependencies
 
 - `log` 0.4.34 -> 0.4.35, `notify` 8.2.1 -> 8.2.2, `arc-swap` 1.9.3 ->
