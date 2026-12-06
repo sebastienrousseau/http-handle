@@ -90,6 +90,10 @@ pub mod waf;
 
 pub mod abuse;
 
+#[cfg(feature = "tls")]
+#[cfg_attr(docsrs, doc(cfg(feature = "tls")))]
+pub mod tls;
+
 mod policy;
 
 mod conditional;

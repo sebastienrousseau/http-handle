@@ -12,6 +12,30 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
   that matches `Cargo.toml` publishes the crate to crates.io through
   Trusted Publishing (OIDC), so no long-lived registry token is stored
   or used. A version already on crates.io is skipped.
+- TLS termination (`http_handle::tls`, feature `tls`, also enabled by
+  `enterprise`). `Server::start_tls` serves HTTPS through a
+  `TlsAcceptor` loaded from PEM files. TLS 1.3 is the floor unless
+  `TlsConfig::with_min_version(TlsVersion::Tls12)` lowers it;
+  plaintext and older clients fail the handshake and get no HTTP
+  response. `TlsConfig::with_client_ca` turns on mutual TLS: a client
+  without a certificate, or with one that does not chain to the CA
+  bundle, is refused. `TlsAcceptor::reload` swaps certificates for new
+  connections without closing open ones and keeps the current ones if
+  the new files do not load; `spawn_reloader` checks the files on an
+  interval and reloads when their contents change. Each load and check
+  logs a `warn` line inside the expiry window (30 days by default) and
+  an `error` line once the certificate has expired;
+  `certificate_status()` returns the same data. `tls::stats()` counts
+  handshakes, refusals, reloads and failed reloads.
+  `TlsConfig::from_policy` builds a configuration from
+  `enterprise::TlsPolicy`.
+- `Request::from_reader` parses a request from any `BufRead`, with the
+  same limits as `Request::from_stream`.
+- New optional dependency `rustls` (feature `tls`) with the `ring`
+  provider. Its `subtle` dependency is BSD-3-Clause, allowed for that
+  crate alone in `deny.toml`. New dev-dependency `rcgen` generates
+  test certificates. Both dependencies and the licence exception were
+  approved by the maintainer on 2026-12-06.
 
 ### Dependencies
 
