@@ -23,6 +23,8 @@ pub(super) struct Loaded {
     pub(super) not_after: u64,
 }
 
+// Retain the pure-Rust/ring provider intentionally rather than pulling in aws-lc-rs C/CMake build dependencies.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

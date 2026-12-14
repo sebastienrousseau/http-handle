@@ -135,6 +135,7 @@ impl ClientBuilder {
                     .expect("ca"),
             )
             .expect("root");
+        #[allow(deprecated)]
         let provider =
             Arc::new(rustls::crypto::ring::default_provider());
         let versions: &[&rustls::SupportedProtocolVersion] =
